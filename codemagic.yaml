@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compiles the app for the iOS simulator, without signing. It uploads nothing to App Store Connect or
+# TestFlight: the distribution rights must be settled first. Not run yet; ask before starting it.
+# The Web folder must be in the repository: it is made on Windows (Build-Engine-iOS.ps1, Make-Web.ps1).
+workflows:
+  ios-simulator:
+    name: Simulator build (no upload)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check the files
+        script: |
+          set -e
+          for name in index.html style.css engine.js icons.js licenses.js draw.js app.js; do test -s "Web/$name"; done
+          plutil -lint RocketryDesign/Info.plist RocketryDesign/PrivacyInfo.xcprivacy RocketryDesign.xcodeproj/project.pbxproj
+      - name: Build
+        script: |
+          set -e
+          set -o pipefail
+          xcodebuild -project RocketryDesign.xcodeproj -target RocketryDesign -configuration Release \
+            -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build | tee build.log
+          test -s build/Release-iphonesimulator/RocketryDesign.app/Web/engine.js
+          cd build/Release-iphonesimulator && zip -qr ../../RocketryDesign-simulator.zip RocketryDesign.app
+    artifacts:
+      - RocketryDesign-simulator.zip
+      - build.log
