@@ -2,6 +2,8 @@
 # Two workflows, both started by hand. The Xcode project is in "app"; its Web folder is made on Windows
 # (Build-Engine-iOS.ps1, Make-Web.ps1), so it is part of the repository.
 #  - ios-simulator: builds without a distribution signature, runs the app in a simulator, takes screenshots.
+#  - ios-screenshots: App Store screenshots in a simulator build with SCREENSHOTS, which adds the scene
+#    script of app/RocketryDesign/Screenshots.swift. The distributed app is built without it.
 #  - ios-testflight: signs the app and uploads it to App Store Connect for internal testers only
 #    (as the ROCKETRY app does). It never sends a build to external beta review or to the App Store.
 #    Secrets stay in Codemagic: the App Store Connect API key "Rocketry ASC" and the distribution certificate.
@@ -97,6 +99,79 @@ workflows:
       - app/build.log
       - app/warnings.txt
       - app/shots/*
+  ios-screenshots:
+    name: App Store screenshots (no upload)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    triggering:
+      events: []
+    scripts:
+      - name: Build with the screenshot scenes
+        script: |
+          set -e
+          set -o pipefail
+          cd app
+          xcodebuild -project RocketryDesign.xcodeproj -target RocketryDesign -configuration Release \
+            -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS=SCREENSHOTS build | tee build.log
+          codesign --force --sign - --timestamp=none build/Release-iphonesimulator/RocketryDesign.app
+      - name: Take the screenshots
+        script: |
+          set -e
+          cd app
+          APP=build/Release-iphonesimulator/RocketryDesign.app
+          ID=com.rocketryindustry.design
+          # The newest general iOS runtime; the iPhone size that App Store Connect requires (Dynamic
+          # Island, medium: the plain "Pro" models) and the 13-inch iPad Pro.
+          xcrun simctl list runtimes -j | python3 -c '
+          import json, sys, re
+          runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"
+                      and re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+", r["identifier"])]
+          runtimes.sort(key=lambda r: [int(p) for p in r["version"].split(".")], reverse=True)
+          types = runtimes[0]["supportedDeviceTypes"]
+          def newest(pattern):
+              found = [t for t in types if re.fullmatch(pattern, t["name"])]
+              found.sort(key=lambda t: [int(n) for n in re.findall(r"\d+", t["name"])])
+              return found[-1]
+          for kind, pattern in (("iphone", r"iPhone \d+ Pro"), ("ipad", r"iPad Pro 13-inch.*")):
+              t = newest(pattern)
+              print(kind, runtimes[0]["identifier"], t["identifier"], t["name"].replace(" ", "_"))
+          ' > devices.txt
+          cat devices.txt
+          mkdir -p shots
+          names=(x first example design parts motor results plot)
+          while read -r KIND RUNTIME TYPE NAME; do
+            UDID=
+            for try in 1 2; do
+              CANDIDATE=$(xcrun simctl create "Shots $KIND" "$TYPE" "$RUNTIME")
+              xcrun simctl boot "$CANDIDATE" || true
+              if perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl bootstatus "$CANDIDATE" > boot.log 2>&1; then UDID=$CANDIDATE; break; fi
+              tail -n 4 boot.log
+              xcrun simctl delete "$CANDIDATE" || true
+            done
+            if [ -z "$UDID" ]; then echo "$NAME did not start"; exit 1; fi
+            xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+              --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100
+            xcrun simctl ui "$UDID" appearance light
+            xcrun simctl install "$UDID" "$APP"
+            for lang in ko en; do
+              for scene in 1 2 3 4 5 6 7; do
+                xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
+                xcrun simctl launch "$UDID" "$ID" -AppleLanguages "($lang)" -AppleLocale "$lang" -RocketryScene $scene > /dev/null
+                sleep 22
+                FILE="shots/$KIND-$lang-$scene-${names[$scene]}.png"
+                xcrun simctl io "$UDID" screenshot "$FILE" > /dev/null
+                echo "$FILE $(sips -g pixelWidth -g pixelHeight "$FILE" | awk '/pixel/ {printf "%s ", $2}')"
+              done
+            done
+            xcrun simctl shutdown "$UDID" || true
+          done < devices.txt
+          ls -l shots
+    artifacts:
+      - app/shots/*.png
+      - app/build.log
   ios-testflight:
     name: TestFlight (internal testers)
     max_build_duration: 40

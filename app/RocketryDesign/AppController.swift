@@ -23,6 +23,9 @@ final class AppController: UIViewController {
         configuration.websiteDataStore = .nonPersistent()
         configuration.dataDetectorTypes = []
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rocketry")
+        #if SCREENSHOTS
+        if let scene = Screenshots.script { configuration.userContentController.addUserScript(scene) }
+        #endif
         web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
         web.isOpaque = false
