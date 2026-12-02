@@ -48,7 +48,15 @@ enum Screenshots {
         case 7: await example(); await fly(); fullPlot(); break;
       }
       document.body.dataset.scene = 'done';
+      await wait(1500);
+      window.webkit.messageHandlers.rocketry.postMessage({action: 'sceneDone'});
     })();
     """
+
+    /// The scene is on screen: the build machine waits for this file (tmp/scene-done in the app's
+    /// data folder) before it takes the screenshot, because the engine starts slowly in a simulator.
+    static func markDone() {
+        try? Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("scene-done"))
+    }
 }
 #endif

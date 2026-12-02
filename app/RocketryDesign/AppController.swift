@@ -156,6 +156,9 @@ extension AppController: WKScriptMessageHandlerWithReply {
               let body = message.body as? [String: Any], let action = body["action"] as? String else {
             return reply(nil, "Not allowed")
         }
+        #if SCREENSHOTS
+        if action == "sceneDone" { Screenshots.markDone(); return reply(true, nil) }
+        #endif
         switch action {
         case "load":
             reply(load(), nil)
