@@ -40,10 +40,16 @@ workflows:
           # again from an erased simulator.
           xcrun simctl list runtimes -j | python3 -c '
           import json, sys
-          runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+          import re
+          # Only general runtimes (not one made for a single device) and ordinary iPhones with one screen.
+          runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"
+                      and re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+", r["identifier"])]
           runtimes.sort(key=lambda r: [int(p) for p in r["version"].split(".")], reverse=True)
+          def rank(t):
+              m = re.fullmatch(r"iPhone (\d+)( Pro)?", t["name"])
+              return (int(m.group(1)), bool(m.group(2))) if m else None
           for r in runtimes[:2]:
-              phones = [t for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone"]
+              phones = sorted((t for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone" and rank(t)), key=rank)
               if phones: print(r["identifier"], phones[-1]["identifier"], r["version"], phones[-1]["name"].replace(" ", "_"))
           ' > candidates.txt
           cat candidates.txt
@@ -71,7 +77,7 @@ workflows:
             xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
             xcrun simctl launch "$UDID" "$ID" -AppleLanguages "($lang)" -AppleLocale "$lang"
             sleep 30
-            xcrun simctl io "$UDID" screenshot "shots/$run.png"
+            xcrun simctl io "$UDID" screenshot "shots/$run.png" || xcrun simctl io "$UDID" screenshot --display=1 "shots/$run.png"
             # Still running after half a minute: it did not crash while starting.
             if xcrun simctl spawn "$UDID" launchctl list | grep -q "$ID"; then echo "$run: running"; else echo "$run: NOT RUNNING"; FAILED=1; fi
           done
