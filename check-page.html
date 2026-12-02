@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Check-Engine.ps1 -Browser: runs a converted check (script.js) in a real browser and compares its
+     output with the PC's (pc.txt), with the same rules as Check-Engine.ps1. Not part of the app. -->
+<meta charset="utf-8"><title>Engine check</title>
+<pre id="verdict">running…</pre><pre id="out"></pre>
+<script>
+Error.stackTraceLimit = 60;
+const out = document.getElementById('out');
+const add = (...a) => { out.textContent += a.map(String).join(' ') + '\n'; };
+console.log = add; console.info = add; console.warn = add; console.error = add;
+addEventListener('error', e => add('JS ERROR', e.message));
+</script>
+<script src="script.js"></script>
+<script>
+const pattern = /^(FORMAT|UUID|COLLATOR|CMD|FLIGHT|COMPARE|SELFTEST|FULLCHECK)/;
+const number = /-?\d\.\d+e[+-]\d+/g;
+// Only these three examples may differ, by 0.05 % at most (see Check-Engine.ps1).
+const close = (a, b) => {
+  if (!/^FLIGHT (tubefin|winglets|wide) /.test(a) || a.replace(number, '#') !== b.replace(number, '#')) return false;
+  const x = a.match(number) || [], y = b.match(number) || [];
+  return x.every((v, i) => Math.abs(+v - +y[i]) <= 5e-4 * Math.max(Math.abs(+v), 1e-6));
+};
+setTimeout(() => main([], async error => {
+  const verdict = document.getElementById('verdict');
+  if (error) { verdict.textContent = 'FAIL main: ' + (error.message || error); return; }
+  const js = out.textContent.split('\n').filter(l => pattern.test(l));
+  const pc = (await (await fetch('pc.txt', { cache: 'no-store' })).text()).split(/\r?\n/).filter(l => pattern.test(l));
+  let near = 0;
+  const different = [];
+  for (let i = 0; i < Math.max(pc.length, js.length); i++) {
+    if (pc[i] === js[i]) continue;
+    if (pc[i] && js[i] && close(pc[i], js[i])) { near++; continue; }
+    different.push(`PC: ${pc[i]}\nJS: ${js[i]}`);
+  }
+  verdict.textContent = different.length || !pc.length
+    ? `FAIL: ${different.length} of ${pc.length} lines differ\n${different.slice(0, 8).join('\n')}`
+    : `PASS: ${pc.length} lines match (${near} within 0.05 %, the rest are equal)`;
+}), 50);
+</script>

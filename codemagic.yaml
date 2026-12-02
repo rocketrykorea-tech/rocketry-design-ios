@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Compiles the app for the iOS simulator without a distribution signature, then runs it there and takes
-# screenshots. It uploads nothing to App Store Connect or TestFlight: the distribution rights must be
-# settled first. Builds are started by hand, after asking.
-# The Web folder must be in the repository: it is made on Windows (Build-Engine-iOS.ps1, Make-Web.ps1).
+# Two workflows, both started by hand. The Xcode project is in "app"; its Web folder is made on Windows
+# (Build-Engine-iOS.ps1, Make-Web.ps1), so it is part of the repository.
+#  - ios-simulator: builds without a distribution signature, runs the app in a simulator, takes screenshots.
+#  - ios-testflight: signs the app and uploads it to App Store Connect for internal testers only
+#    (as the ROCKETRY app does). It never sends a build to external beta review or to the App Store.
+#    Secrets stay in Codemagic: the App Store Connect API key "Rocketry ASC" and the distribution certificate.
 workflows:
   ios-simulator:
     name: Simulator build (no upload)
@@ -14,11 +16,13 @@ workflows:
       - name: Check the files
         script: |
           set -e
+          cd app
           for name in index.html style.css engine.js icons.js licenses.js draw.js app.js; do test -s "Web/$name"; done
           plutil -lint RocketryDesign/Info.plist RocketryDesign/PrivacyInfo.xcprivacy RocketryDesign.xcodeproj/project.pbxproj
       - name: Build
         script: |
           set -e
+          cd app
           set -o pipefail
           xcodebuild -project RocketryDesign.xcodeproj -target RocketryDesign -configuration Release \
             -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build | tee build.log
@@ -31,6 +35,7 @@ workflows:
       - name: Run in the simulator
         script: |
           set -e
+          cd app
           APP=build/Release-iphonesimulator/RocketryDesign.app
           ID=com.rocketryindustry.design
           # A simulator may only run code with a signature; an ad-hoc one is made here, on the build machine.
@@ -88,7 +93,51 @@ workflows:
           cp ~/Library/Logs/DiagnosticReports/RocketryDesign* shots/ 2>/dev/null || true
           test -z "$FAILED"
     artifacts:
-      - RocketryDesign-simulator.zip
-      - build.log
-      - warnings.txt
-      - shots/*
+      - app/RocketryDesign-simulator.zip
+      - app/build.log
+      - app/warnings.txt
+      - app/shots/*
+  ios-testflight:
+    name: TestFlight (internal testers)
+    max_build_duration: 40
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Rocketry ASC
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.rocketryindustry.design
+      vars:
+        APP_STORE_APPLE_ID: 0000000000
+    triggering:
+      events: []
+    scripts:
+      - name: Check the files
+        script: |
+          set -e
+          cd app
+          for name in index.html style.css engine.js icons.js licenses.js draw.js app.js; do test -s "Web/$name"; done
+          plutil -lint RocketryDesign/Info.plist RocketryDesign/PrivacyInfo.xcprivacy RocketryDesign.xcodeproj/project.pbxproj
+      - name: Signing
+        script: |
+          set -e
+          cd app
+          xcode-project use-profiles
+      - name: Build IPA
+        script: |
+          set -e
+          cd app
+          # Build number = latest TestFlight build + 1 (it must grow).
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $((LATEST + 1));/" RocketryDesign.xcodeproj/project.pbxproj
+          grep -m1 "CURRENT_PROJECT_VERSION" RocketryDesign.xcodeproj/project.pbxproj
+          xcode-project build-ipa --project RocketryDesign.xcodeproj --scheme RocketryDesign
+    artifacts:
+      - app/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Internal testers only: no external beta review.
+        submit_to_testflight: false

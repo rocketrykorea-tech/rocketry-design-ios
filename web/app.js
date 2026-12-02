@@ -1185,8 +1185,8 @@ const LINKS = {
   INSTAGRAM: 'https://www.instagram.com/rocketry_korea/',
   YOUTUBE: 'https://www.youtube.com/@rocketry_korea',
   BLOG: 'https://blog.naver.com/rocketry_korea',
-  SOURCE: 'https://github.com/rocketrykorea-tech/rocketry-design',
-  PRIVACY: 'https://github.com/rocketrykorea-tech/rocketry-design/blob/main/PRIVACY.md',
+  SOURCE: 'https://github.com/rocketrykorea-tech/rocketry-design-ios',
+  PRIVACY: 'https://rocketrykorea-tech.github.io/rocketry-design/privacy.html',
   EMAIL: 'help@rocketryindustry.com',
   PHONE: '010-2889-3950',
   PHONE_ABROAD: '+82 10-2889-3950'
@@ -1312,7 +1312,8 @@ function privacy() {
         '설계는 다른 곳에 저장하지 않는 한 기기에만 보관됩니다. 파일은 직접 선택한 위치에서만 열고 저장합니다.') + '\n\n'
       + tr('Links, calls and email open in other apps, which follow their own privacy policies. If you contact us, we receive what you send.',
         '링크·전화·이메일은 다른 앱에서 열리며, 해당 앱과 서비스의 개인정보 처리방침이 적용됩니다. 문의하시면 보내신 내용이 로켓트리에 전달됩니다.')
-      + '\n\n' + LINKS.EMAIL + '\n' + LINKS.PRIVACY)], [[okText()]]);
+      + '\n\n' + LINKS.EMAIL + '\n' + LINKS.PRIVACY)],
+    [[okText()], [tr('Privacy policy', '개인정보처리방침'), () => openLink(LINKS.PRIVACY)]]);
 }
 
 // ---- Start
