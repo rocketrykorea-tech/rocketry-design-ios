@@ -35,15 +35,34 @@ workflows:
           ID=com.rocketryindustry.design
           # A simulator may only run code with a signature; an ad-hoc one is made here, on the build machine.
           codesign --force --sign - --timestamp=none "$APP"
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          # A new simulator on the newest iOS, else the one before. The machine's own simulators can stop
+          # while they start ("Data Migration Failed"), so each try waits at most 5 minutes and starts
+          # again from an erased simulator.
+          xcrun simctl list runtimes -j | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          phones = [d for runtime, found in sorted(devices.items(), reverse=True) if "iOS" in runtime
-                    for d in found if d["name"].startswith("iPhone")]
-          print(phones[0]["udid"])')
+          runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+          runtimes.sort(key=lambda r: [int(p) for p in r["version"].split(".")], reverse=True)
+          for r in runtimes[:2]:
+              phones = [t for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone"]
+              if phones: print(r["identifier"], phones[-1]["identifier"], r["version"], phones[-1]["name"].replace(" ", "_"))
+          ' > candidates.txt
+          cat candidates.txt
+          UDID=
+          while read -r RUNTIME TYPE VERSION NAME; do
+            CANDIDATE=$(xcrun simctl create "Rocketry test" "$TYPE" "$RUNTIME")
+            for try in 1 2; do
+              echo "iOS $VERSION, $NAME, try $try"
+              xcrun simctl boot "$CANDIDATE" || true
+              if perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl bootstatus "$CANDIDATE" > boot.log 2>&1; then UDID=$CANDIDATE; break; fi
+              tail -n 4 boot.log
+              xcrun simctl shutdown "$CANDIDATE" || true
+              xcrun simctl erase "$CANDIDATE" || true
+            done
+            [ -n "$UDID" ] && break
+            xcrun simctl delete "$CANDIDATE" || true
+          done < candidates.txt
+          if [ -z "$UDID" ]; then echo "No simulator could be started"; exit 1; fi
           xcrun simctl list devices | grep "$UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
           for run in ko-light en-light ko-dark; do
