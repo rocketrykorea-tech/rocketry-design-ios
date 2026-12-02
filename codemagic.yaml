@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Compiles the app for the iOS simulator, without signing. It uploads nothing to App Store Connect or
-# TestFlight: the distribution rights must be settled first. Not run yet; ask before starting it.
+# Compiles the app for the iOS simulator without a distribution signature, then runs it there and takes
+# screenshots. It uploads nothing to App Store Connect or TestFlight: the distribution rights must be
+# settled first. Builds are started by hand, after asking.
 # The Web folder must be in the repository: it is made on Windows (Build-Engine-iOS.ps1, Make-Web.ps1).
 workflows:
   ios-simulator:
@@ -22,7 +23,47 @@ workflows:
           xcodebuild -project RocketryDesign.xcodeproj -target RocketryDesign -configuration Release \
             -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build | tee build.log
           test -s build/Release-iphonesimulator/RocketryDesign.app/Web/engine.js
+          # Every compiler warning, also those far up in the log.
+          grep -E "(warning|error):" build.log | sort -u > warnings.txt || true
+          echo "Warnings: $(wc -l < warnings.txt)"
+          cat warnings.txt
           cd build/Release-iphonesimulator && zip -qr ../../RocketryDesign-simulator.zip RocketryDesign.app
+      - name: Run in the simulator
+        script: |
+          set -e
+          APP=build/Release-iphonesimulator/RocketryDesign.app
+          ID=com.rocketryindustry.design
+          # A simulator may only run code with a signature; an ad-hoc one is made here, on the build machine.
+          codesign --force --sign - --timestamp=none "$APP"
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [d for runtime, found in sorted(devices.items(), reverse=True) if "iOS" in runtime
+                    for d in found if d["name"].startswith("iPhone")]
+          print(phones[0]["udid"])')
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots
+          for run in ko-light en-light ko-dark; do
+            lang=${run%-*}
+            xcrun simctl ui "$UDID" appearance ${run#*-}
+            xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$ID" -AppleLanguages "($lang)" -AppleLocale "$lang"
+            sleep 30
+            xcrun simctl io "$UDID" screenshot "shots/$run.png"
+            # Still running after half a minute: it did not crash while starting.
+            if xcrun simctl spawn "$UDID" launchctl list | grep -q "$ID"; then echo "$run: running"; else echo "$run: NOT RUNNING"; FAILED=1; fi
+          done
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact \
+            --predicate 'process == "RocketryDesign" OR subsystem == "com.apple.WebKit"' > shots/app.log || true
+          grep -iE "error|fault|crash|exception" shots/app.log | tail -n 40 || true
+          ls -l shots ~/Library/Logs/DiagnosticReports 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/RocketryDesign* shots/ 2>/dev/null || true
+          test -z "$FAILED"
     artifacts:
       - RocketryDesign-simulator.zip
       - build.log
+      - warnings.txt
+      - shots/*
