@@ -18,8 +18,10 @@ public final class ServeWeb {
             if (name.equals("ui-check.js")) file = root.resolve("../../ui-check.js").normalize(); // the only file outside
             boolean found = (file.startsWith(root) || name.equals("ui-check.js")) && Files.isRegularFile(file);
             byte[] body = found ? Files.readAllBytes(file) : new byte[0];
-            String type = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html";
-            exchange.getResponseHeaders().set("Content-Type", type + "; charset=utf-8");
+            String type = name.endsWith(".js") ? "text/javascript; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8"
+                : name.endsWith(".png") ? "image/png" : name.endsWith(".webmanifest") ? "application/manifest+json"
+                : "text/html; charset=utf-8";
+            exchange.getResponseHeaders().set("Content-Type", type);
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.sendResponseHeaders(found ? 200 : 404, body.length == 0 ? -1 : body.length);
             try (var out = exchange.getResponseBody()) { out.write(body); }

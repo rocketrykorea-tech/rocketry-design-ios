@@ -3,9 +3,12 @@
 // MotorPicker, FinEditor, ExamplesScreen, CompanyPage). All calculations are made by the engine.
 'use strict';
 
-// ---- The app around the page (RocketryDesign/AppView.swift); without it, a browser for the checks
+// ---- The app around the page: the iOS app (AppController.swift), the Windows app (work/windows/RocketryDesign.cs)
+// or a web browser. "?test" gives the checks (ui-check.js) a browser that only pretends to open and save.
 
 const host = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rocketry;
+const windows = !host && window.chrome && window.chrome.webview;
+const testing = new URLSearchParams(location.search).has('test');
 const browser = {
   load: () => {
     const kept = sessionStorage.getItem('kept');
@@ -18,8 +21,112 @@ const browser = {
   save: data => { browser.saved = data; return true; },
   link: data => { browser.opened = data.url; return !browser.noApps; }
 };
+
+/** The Windows app answers each message with {id, result} or {id, error}. */
+const asked = new Map();
+let lastAsk = 0;
+if (windows) {
+  windows.addEventListener('message', event => {
+    const answer = event.data, waiting = asked.get(answer && answer.id);
+    if (!waiting) { if (answer && answer.file) window.rocketryOpenFile(answer.file); return; }
+    asked.delete(answer.id);
+    if (answer.error) waiting.reject(new Error(answer.error)); else waiting.resolve(answer.result);
+  });
+}
+const askWindows = message => new Promise((resolve, reject) => {
+  const id = ++lastAsk;
+  asked.set(id, { resolve, reject });
+  windows.postMessage({ id, ...message });
+});
+
+/** In a web browser: the design and the language stay in this browser; files are chosen and saved by the person. */
+const LARGEST_FILE = 8 * 1024 * 1024;
+const store = {
+  get: key => { try { return localStorage.getItem('rocketry.' + key); } catch { return null; } },
+  set: (key, value) => { try { localStorage.setItem('rocketry.' + key, value); return true; } catch { return false; } }
+};
+const toBase64 = bytes => {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+};
+const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const web = {
+  load: () => {
+    const chosen = new URLSearchParams(location.search).get('lang') || store.get('language');
+    let kept = null;
+    try { kept = JSON.parse(store.get('kept')); } catch { /* none */ }
+    const version = document.querySelector('meta[name=version]');
+    return { languages: chosen ? [chosen, ...navigator.languages] : navigator.languages, version: version ? version.content : 'web', platform: 'Web', kept };
+  },
+  keep: data => store.set('kept', JSON.stringify(data.design)),
+  language: data => {
+    store.set('language', data.tag);
+    // The language in the address would win over the new choice.
+    const address = new URL(location.href);
+    if (address.searchParams.has('lang')) { address.searchParams.delete('lang'); history.replaceState(null, '', address); }
+    return true;
+  },
+  open: () => new Promise(resolve => {
+    const input = h('input', { type: 'file', accept: '.ork,application/octet-stream,application/zip,text/xml' });
+    input.addEventListener('cancel', () => resolve(null));
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      if (!file) { resolve(null); return; }
+      if (file.size > LARGEST_FILE) { resolve({ error: 'large' }); return; }
+      try { resolve({ data: toBase64(new Uint8Array(await file.arrayBuffer())) }); } catch { resolve({ error: 'read' }); }
+    });
+    input.click();
+  }),
+  save: async data => {
+    const blob = new Blob([fromBase64(data.data)], { type: 'application/octet-stream' });
+    if (window.showSaveFilePicker) {
+      let handle;
+      try {
+        handle = await showSaveFilePicker({ suggestedName: data.name, types: [{ description: 'OpenRocket (ORK)', accept: { 'application/octet-stream': ['.ork'] } }] });
+      } catch (error) {
+        if (error.name === 'AbortError') return false;
+        throw error;
+      }
+      const writer = await handle.createWritable();
+      await writer.write(blob);
+      await writer.close();
+      return true;
+    }
+    // Other browsers save it where they save downloads.
+    const link = h('a', { href: URL.createObjectURL(blob), download: data.name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    return true;
+  },
+  link: data => {
+    if (!/^(https:|tel:|mailto:)/.test(data.url)) return false;
+    // With noopener the browser gives no window back, so there is nothing to check.
+    if (data.url.startsWith('https:')) window.open(data.url, '_blank', 'noopener');
+    else h('a', { href: data.url }).click();
+    return true;
+  }
+};
+
 /** Asks the app: load, keep, language, open, save or link. */
-const ask = async (action, data = {}) => host ? host.postMessage({ action, ...data }) : browser[action](data);
+const ask = async (action, data = {}) => host ? host.postMessage({ action, ...data })
+  : windows ? askWindows({ action, ...data }) : (testing ? browser : web)[action](data);
+
+/** A web page that can be installed works offline too (sw.js, only in the web version). */
+if (!host && !windows && !testing && 'serviceWorker' in navigator && document.querySelector('link[rel=manifest]')) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(error => console.error('No offline use', error)));
+  // An installed web app can be chosen to open ORK files (file_handlers in the manifest).
+  if ('launchQueue' in window) {
+    launchQueue.setConsumer(async parameters => {
+      const handle = parameters.files && parameters.files[0];
+      if (!handle) return;
+      try {
+        const file = await handle.getFile();
+        window.rocketryOpenFile(file.size > LARGEST_FILE ? { error: 'large' } : { data: toBase64(new Uint8Array(await file.arrayBuffer())) });
+      } catch (error) { window.rocketryOpenFile({ error: 'read' }); }
+    });
+  }
+}
 
 // ---- Engine and texts
 
@@ -193,6 +300,13 @@ async function keepNow() {
     await ask('keep', { design: { ork: call('export').ork, language: info.language, dirty, tab } });
   } catch (error) { console.error('Design not kept', error); }
 }
+/** The Windows app calls this before its window closes, and closes once it is done. */
+window.rocketryClosing = async () => {
+  if (!S) return;
+  commitPending();
+  if (busy) return;
+  await keepNow();
+};
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden' || !S) return;
   commitPending();
@@ -338,6 +452,8 @@ function placeFigure() {
     if (pinned) ui.frame.insertBefore(ui.figure, document.getElementById('pages')); else parent.prepend(ui.figure);
   }
   ui.figure.hidden = !S || tab !== 'design';
+  // Wide windows put the drawing beside the page (style.css).
+  ui.frame.classList.toggle('beside', pinned && !ui.figure.hidden);
 }
 
 // The height without the keyboard: it only changes when the width does, or when it grows.
@@ -1286,7 +1402,7 @@ function chooseTopic() {
       close();
       const subject = '[Rocketry Design] ' + (korean ? label : `${label} (${inKorean})`);
       // Only a problem report carries anything beyond the subject: the app version.
-      const body = key === 'app' ? `\n\n${tr('App version:', '앱 버전:')} ${info.version} (iOS)` : '';
+      const body = key === 'app' ? `\n\n${tr('App version:', '앱 버전:')} ${info.version} (${info.platform})` : '';
       openLink(`mailto:${LINKS.EMAIL}?subject=${encodeURIComponent(subject)}` + (body ? '&body=' + encodeURIComponent(body) : ''));
     } }, label))], [[cancelText()]]);
 }
@@ -1304,10 +1420,22 @@ function license() {
   [[okText()], [tr('Read the license', '라이선스 전문'), () => openSheet([h('h2', tr('Read the license', '라이선스 전문')), h('pre', LICENSES)], [[okText()]])]]);
 }
 
+// Only the web version is loaded from the internet. Not shared with the Android app, so not in texts.tsv (AI translations).
+const WEB_PRIVACY = {
+  ko: '이 앱은 개인정보를 수집하거나 공유하지 않으며, 광고·사용 분석 기능이 없습니다. 웹 버전은 GitHub Pages에서 받으며, GitHub가 접속 기록(IP 주소 등)을 남길 수 있습니다. 설계와 계산은 이 브라우저 안에서만 처리되고 전송되지 않습니다.',
+  en: 'This app does not collect or share personal data. It has no ads or analytics. The web version is loaded from GitHub Pages, which may keep access logs such as IP addresses. Designs and calculations stay in this browser and are not sent.',
+  ja: 'このアプリは個人情報を収集・共有せず、広告や利用分析の機能もありません。ウェブ版は GitHub Pages から読み込まれ、GitHub が IP アドレスなどのアクセス記録を残す場合があります。設計と計算はこのブラウザー内だけで行われ、送信されません。',
+  'zh-Hans': '本应用不收集或分享个人数据，也没有广告或使用分析功能。网页版从 GitHub Pages 加载，GitHub 可能会保留 IP 地址等访问记录。设计和计算只在此浏览器中进行，不会被发送。',
+  es: 'Esta app no recopila ni comparte datos personales, y no tiene anuncios ni análisis de uso. La versión web se carga desde GitHub Pages, que puede guardar registros de acceso como direcciones IP. Los diseños y cálculos se quedan en este navegador y no se envían.',
+  fr: 'Cette app ne collecte ni ne partage de données personnelles, et n’a ni publicité ni analyse d’utilisation. La version web est chargée depuis GitHub Pages, qui peut conserver des journaux d’accès comme les adresses IP. Les conceptions et les calculs restent dans ce navigateur et ne sont pas envoyés.',
+  de: 'Diese App erhebt und teilt keine personenbezogenen Daten und hat weder Werbung noch Nutzungsanalyse. Die Webversion wird von GitHub Pages geladen, das Zugriffsprotokolle wie IP-Adressen speichern kann. Entwürfe und Berechnungen bleiben in diesem Browser und werden nicht gesendet.'
+};
+
 function privacy() {
   openSheet([h('h2', tr('Privacy', '개인정보 안내')),
-    h('p', tr('This app does not collect or share personal data. It has no internet access, ads or analytics.',
-      '이 앱은 개인정보를 수집하거나 공유하지 않으며, 인터넷 연결·광고·사용 분석 기능이 없습니다.') + '\n\n'
+    h('p', (info.platform === 'Web' ? WEB_PRIVACY[info.language] || WEB_PRIVACY.en
+      : tr('This app does not collect or share personal data. It has no internet access, ads or analytics.',
+        '이 앱은 개인정보를 수집하거나 공유하지 않으며, 인터넷 연결·광고·사용 분석 기능이 없습니다.')) + '\n\n'
       + tr('Designs stay on your device unless you save them somewhere else. The app reads and saves files only where you choose.',
         '설계는 다른 곳에 저장하지 않는 한 기기에만 보관됩니다. 파일은 직접 선택한 위치에서만 열고 저장합니다.') + '\n\n'
       + tr('Links, calls and email open in other apps, which follow their own privacy policies. If you contact us, we receive what you send.',
@@ -1323,6 +1451,7 @@ async function start() {
   main([], error => { if (error) console.error(error); });
   info = call('start', loaded.languages.join(','));
   info.version = loaded.version;
+  info.platform = loaded.platform || 'iOS';
   build();
   const kept = loaded.kept;
   let shown = null;

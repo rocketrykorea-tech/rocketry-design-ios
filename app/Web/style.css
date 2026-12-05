@@ -172,3 +172,29 @@ select option { color: #1a1e2e; background: #fff; }
 .center { text-align: center; }
 
 @media (min-width: 700px) { .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* Wide windows (a PC or a large tablet held sideways): the tabs on the left, and on the design tab the drawing
+   beside the page, as tall as the window. */
+@media (min-width: 1000px) and (min-height: 600px) {
+  #app { display: grid; grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas: 'header header' 'nav status' 'nav busy' 'nav pages'; }
+  #app.beside { grid-template-columns: 96px minmax(0, 1fr) minmax(400px, 560px); grid-template-areas: 'header header header' 'nav status status' 'nav busy busy' 'nav figure pages'; }
+  header { grid-area: header; padding-bottom: 6px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  #status { grid-area: status; padding-top: 6px; }
+  #busy { grid-area: busy; }
+  #pages { grid-area: pages; }
+  #app.beside #figure { grid-area: figure; display: flex; flex-direction: column; width: auto; max-width: none; margin: 4px 0 16px 16px; min-height: 0; }
+  #app.beside #figure canvas { flex: 1; min-height: 0; height: auto; }
+  nav { grid-area: nav; flex-direction: column; justify-content: flex-start; gap: 6px; padding: 12px 0; border-top: 0; border-right: 1px solid var(--line); }
+  nav button { flex: none; min-height: 64px; font-size: .74rem; }
+  /* There is room for a keyboard: nothing has to make way while typing. */
+  body.typing nav { display: flex; }
+  body.typing #app.beside #figure { display: flex; }
+  .sheet { max-width: 560px; }
+}
+/* With a mouse, things under the pointer show that they can be pressed. */
+@media (hover: hover) and (pointer: fine) {
+  * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  button:hover:not(:disabled) { filter: brightness(.96); }
+  .item:hover:not([aria-selected=true]):not(.now), .sheet .option:hover { background: var(--field); }
+}

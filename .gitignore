@@ -9,3 +9,6 @@ xcuserdata/
 *.pem
 *.mobileprovision
 *.pass
+windows/tools/
+windows/build/
+site/build/

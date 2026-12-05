@@ -98,7 +98,8 @@ function gestures(element, { tap, drag, pinch, take, down, up }) {
   });
   if (pinch) {
     element.addEventListener('wheel', event => {
-      if (!event.ctrlKey) return;
+      // A mouse wheel zooms where nothing scrolls; inside a scrolling page it needs Ctrl (or a pinch).
+      if (!event.ctrlKey && element.closest('.page, .content:not(.fixed)')) return;
       event.preventDefault();
       const p = at(event);
       pinch(Math.exp(-event.deltaY / 200), p.x, p.y);

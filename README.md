@@ -38,10 +38,17 @@ $core = "$src/engine/core/src/main/java/info/openrocket/core"
 
 The first script runs the Android source's PC checks, converts the motor data, and converts the engine (`build/js/engine.js`). The second writes `app/Web`: do not edit that folder. Then build `app/RocketryDesign.xcodeproj` with Xcode.
 
+## Windows and web versions
+
+The same pages (`web`) also make the Windows app and the web version. `app.js` asks the iOS app, the Windows app or the browser, whichever it runs in.
+
+- **Windows** (`windows`): a small C# program that shows the pages in Microsoft Edge WebView2. It is compiled with the C# compiler that comes with Windows (.NET Framework 4.8), so no SDK is installed. Unpack the WebView2 SDK [Microsoft.Web.WebView2 1.0.4370.26](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4370.26) (a `.nupkg` is a zip file) into `windows/tools/webview2`, do step 3 above, then run `./windows/Build-Windows.ps1 -Android $src/app`. The program folder is `windows/build/Rocketry Design`, the zip is next to it. The open design is kept in `%LOCALAPPDATA%\RocketryDesign`.
+- **Web** (`site`): after step 3, `./site/Make-Site.ps1 -Android $src/app` writes `site/build/app`, a page that can be installed and used offline. It is published at <https://rocketrykorea-tech.github.io/rocketry-design/app/>.
+
 ## Checks
 
 - `Check-Engine.ps1` (same `-Core`, `-EngineJar`, `-Jdk`, `-Android`): compares the replacement classes with the JDK, and the answers and the shared self-test of the converted engine (run in headless Edge) with the same classes on the PC. Run the two commands of step 3 again afterwards, because it builds other entry points. Newer Edge versions (158 on this PC, 2026-12-02) print nothing when headless; then serve `check-page.html` as `index.html` next to the converted check (`script.js`) and the PC output (`pc.txt`) and open it in a browser: it applies the same rules.
-- `ui-check.js`: uses the screens like a person would. Start `java ServeWeb.java app/Web 8765` (only reachable from this PC), open `http://localhost:8765/?lang=ko`, load `ui-check.js` as a script, and run `await uiCheck()`. Keep the browser visible, or it can take more than a minute.
+- `ui-check.js`: uses the screens like a person would. Start `java ServeWeb.java app/Web 8765` (only reachable from this PC), open `http://localhost:8765/?test&lang=ko` (`test` replaces opening and saving files with stand-ins the check controls), load `ui-check.js` as a script, and run `await uiCheck()`. Keep the browser visible, or it can take more than a minute.
 
 ## What replaces parts of Java
 
@@ -58,7 +65,7 @@ The first script runs the Android source's PC checks, converts the motor data, a
 ## Licenses
 
 - The app and OpenRocket: **GNU GPL, version 3 or later**, with OpenRocket's additional permission (`LICENSE.TXT`). OpenRocket is copyright © Sampo Niskanen and contributors.
-- JTS, SLF4J and exp4j: see the Android source (`app/licenses/THIRD_PARTY.TXT`). TeaVM and JZlib: `licenses/THIRD_PARTY_IOS.TXT`. The app shows all of them.
+- JTS, SLF4J and exp4j: see the Android source (`app/licenses/THIRD_PARTY.TXT`). TeaVM and JZlib: `licenses/THIRD_PARTY_IOS.TXT`. The Windows app also comes with the WebView2 SDK's files (BSD license, added by `Build-Windows.ps1`). The apps show all of them.
 - The GPL does not give permission to use trademarks. The ROCKETRY name, logo and symbol belong to their owner. If you publish a changed version, use your own name, icon, bundle ID and contact details.
 
 Questions: help@rocketryindustry.com
